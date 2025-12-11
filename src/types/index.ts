@@ -34,6 +34,7 @@ export interface LogoFormData {
     colorScheme: string;
     logoStyle: string;
     customColors: string[];
+    provider?: 'openai' | 'huggingface';
   }
   
 export interface GeneratePromptResponse {

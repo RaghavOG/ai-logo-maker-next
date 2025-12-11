@@ -1,111 +1,56 @@
 /* eslint-disable @next/next/no-img-element */
 'use client'
 
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
+import { motion } from 'framer-motion'
 import { useRouter } from 'next/navigation'
 import axios from 'axios'
 import { useAuth } from '@clerk/nextjs'
-import { SignInButton } from '@clerk/clerk-react'
 import { toast } from 'react-hot-toast'
-import { Buffer } from 'buffer'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Textarea } from '@/components/ui/textarea'
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
-import { Label } from '@/components/ui/label'
 import { Card, CardContent } from '@/components/ui/card'
-import { Check, Loader2, Download, Plus } from 'lucide-react'
+import { Check, Loader2, Download, Plus, Copy, FileImage, Clock } from 'lucide-react'
 import { generatePrompt } from "@/app/logogen/_helper"
 import { getImagePrompt } from "@/utils/ai-model"
-import { colorSchemes, logoStyles } from "@/app/logogen/_helper"
-import { ColorScheme, GenerationState, LogoFormData } from '@/types'
-import { useMutation  } from "convex/react";
+import { GenerationState, LogoFormData } from '@/types'
+import { useMutation } from "convex/react";
 import { api } from "../../../convex/_generated/api";
-
-const ColorSchemeCard = ({ scheme, selected, onClick }: { scheme: ColorScheme; selected: boolean; onClick: () => void }) => (
-  <div 
-    onClick={onClick}
-    className={`cursor-pointer rounded-lg overflow-hidden border-2 transition-all ${
-      selected ? 'border-blue-500 shadow-lg scale-105' : 'border-gray-200 hover:border-gray-300'
-    }`}
-  >
-    <div className="p-3">
-      <p className="text-sm font-medium mb-2">{scheme.name}</p>
-      <div className="flex h-12 rounded-md overflow-hidden">
-        {scheme.colors.map((color, index) => (
-          <div
-            key={index}
-            className="flex-1"
-            style={{ backgroundColor: color }}
-          />
-        ))}
-      </div>
-    </div>
-  </div>
-)
-
-interface CustomColorPickerProps {
-  colors: string[];
-  onChange: (index: number, color: string) => void;
-}
-
-const CustomColorPicker = ({ colors, onChange }: CustomColorPickerProps) => (
-  <div className="p-3 border-2 border-gray-200 rounded-lg">
-    <p className="text-sm font-medium mb-2">Custom Colors</p>
-    <div className="flex flex-wrap gap-2">
-      {colors && colors.map((color, index) => (
-        <div key={index} className="flex flex-col items-center gap-1">
-          <input
-            type="color"
-            value={color}
-            onChange={(e) => onChange(index, e.target.value)}
-            className="w-10 h-10 rounded cursor-pointer"
-          />
-        </div>
-      ))}
-    </div>
-  </div>
-)
+import { Button as MovingButton } from '@/components/ui/moving-border'
+import { ImageProvider } from '@/components/ui/provider-selector'
 
 const ProcessStep = ({ title, status }: { title: string; status: 'waiting' | 'loading' | 'completed' | 'error' }) => (
-  <div className="flex items-center space-x-3">
+  <div className="flex items-center space-x-4 p-3 rounded-lg transition-colors duration-300">
     {status === 'loading' && (
-      <div className="w-6 h-6">
-        <Loader2 className="h-6 w-6 animate-spin text-blue-500" />
+      <div className="w-8 h-8 flex items-center justify-center bg-blue-50 rounded-full">
+        <Loader2 className="h-5 w-5 animate-spin text-blue-600" />
       </div>
     )}
     {status === 'completed' && (
-      <div className="w-6 h-6 rounded-full bg-green-500 flex items-center justify-center">
-        <Check className="h-4 w-4 text-white" />
+      <div className="w-8 h-8 rounded-full bg-green-100 flex items-center justify-center">
+        <Check className="h-5 w-5 text-green-600" />
       </div>
     )}
     {status === 'waiting' && (
-      <div className="w-6 h-6 rounded-full border-2 border-gray-300" />
+      <div className="w-8 h-8 rounded-full border-2 border-gray-200 bg-white" />
     )}
     {status === 'error' && (
-      <div className="w-6 h-6 rounded-full bg-red-500 flex items-center justify-center">
-        <span className="text-white font-bold">!</span>
+      <div className="w-8 h-8 rounded-full bg-red-100 flex items-center justify-center">
+        <span className="text-red-600 font-bold">!</span>
       </div>
     )}
-    <span className={`text-base sm:text-lg ${status === 'completed' ? 'text-green-600' : status === 'error' ? 'text-red-600' : 'text-gray-600'}`}>
+    <span className={`text-lg font-medium ${status === 'completed' ? 'text-green-700' :
+        status === 'error' ? 'text-red-700' :
+          status === 'loading' ? 'text-blue-700' : 'text-gray-500'
+      }`}>
       {title}
     </span>
   </div>
 )
 
-export default function CreateLogoPage() {
-  const initialFormData: LogoFormData = {
-    title: '',
-    description: '',
-    colorScheme: '',
-    logoStyle: '',
-    customColors: ['#FFFFFF', '#FFFFFF', '#FFFFFF', '#FFFFFF', '#FFFFFF'],
-  }
-
+export default function LogoGenPage() {
   const [mounted, setMounted] = useState(false)
   const { userId, isLoaded } = useAuth()
-  const [step, setStep] = useState(1)
-  const [formData, setFormData] = useState<LogoFormData>(initialFormData)
+  const [formData, setFormData] = useState<LogoFormData | null>(null)
   const [steps, setSteps] = useState({
     collecting: 'waiting',
     processing: 'waiting',
@@ -114,273 +59,45 @@ export default function CreateLogoPage() {
   } as Record<string, 'waiting' | 'loading' | 'completed' | 'error'>)
   const [generatedImage, setGeneratedImage] = useState<string>('')
   const [error, setError] = useState<string | null>(null)
-  const [isLoading, setIsLoading] = useState(true)
   const [generationState, setGenerationState] = useState<GenerationState>({
     prompt: '',
     isGenerating: false,
     retryCount: 0,
     lastAttempt: 0
   })
-  
+  const [estimatedTime, setEstimatedTime] = useState<string>('')
+  const [showSuccessAnimation, setShowSuccessAnimation] = useState(false)
+
   const router = useRouter()
   const saveLogo = useMutation(api.logo.saveLogo);
+  
+  // Use refs to break circular dependencies
+  const generateImageRef = useRef<((prompt: string) => Promise<void>) | null>(null)
+  const resumeImageGenerationRef = useRef<((prompt: string) => Promise<void>) | null>(null)
+  const startLogoGenerationRef = useRef<((data: LogoFormData) => Promise<void>) | null>(null)
+  const generationStartTimeRef = useRef<number | null>(null)
 
-  const handleStartOver = () => {
-    clearStoredData()
-    setStep(1)
-    setFormData(initialFormData)
-    setSteps({
-      collecting: 'waiting',
-      processing: 'waiting',
-      generating: 'waiting',
-      saving: 'waiting'
-    })
-    setGeneratedImage('')
-    setError(null)
-    setGenerationState({
-      prompt: '',
-      isGenerating: false,
-      retryCount: 0,
-      lastAttempt: 0
-    })
-  }
+  const handleSaveLogo = useCallback(async (imageData: string) => {
+    // We need to get formData from state or local storage since this might be called async
+    const currentFormData = formData || JSON.parse(localStorage.getItem('logoFormData') || '{}');
 
-  const clearStoredData = () => {
-    if (typeof window !== 'undefined') {
-      localStorage.removeItem('logoFormData')
-      localStorage.removeItem('logoGenerationStep')
-      localStorage.removeItem('logoGenerationSteps')
-      localStorage.removeItem('generatedLogoImage')
-      localStorage.removeItem('logoGenerationState')
-      
-      const keys = Object.keys(localStorage)
-      keys.forEach(key => {
-        if (key.startsWith('logo')) {
-          localStorage.removeItem(key)
-        }
-      })
-    }
-  }
-
-  useEffect(() => {
-    setMounted(true)
-    
-    const referrer = document.referrer
-    const isFromHome = referrer.endsWith('/') || referrer === ''
-    
-    if (isFromHome) {
-      handleStartOver()
-    } else {
-      const storedData = localStorage.getItem('logoFormData')
-      const storedStep = localStorage.getItem('logoGenerationStep')
-      const storedSteps = localStorage.getItem('logoGenerationSteps')
-      const storedImage = localStorage.getItem('generatedLogoImage')
-      const storedGenerationState = localStorage.getItem('logoGenerationState')
-
-      if (storedData) {
-        setFormData(JSON.parse(storedData))
-      }
-      if (storedStep) {
-        setStep(parseInt(storedStep))
-      }
-      if (storedSteps) {
-        setSteps(JSON.parse(storedSteps))
-      }
-      if (storedImage) {
-        setGeneratedImage(storedImage)
-      }
-      if (storedGenerationState) {
-        const parsedState = JSON.parse(storedGenerationState)
-        setGenerationState(parsedState)
-        
-        if (parsedState.isGenerating && parsedState.prompt) {
-          resumeImageGeneration(parsedState.prompt)
-        }
-      }
-    }
-
-    setIsLoading(false)
-  }, [])
-
-  useEffect(() => {
-    if (mounted) {
-      localStorage.setItem('logoGenerationStep', step.toString())
-      localStorage.setItem('logoGenerationSteps', JSON.stringify(steps))
-      if (generatedImage) {
-        localStorage.setItem('generatedLogoImage', generatedImage)
-      }
-    }
-  }, [step, steps, generatedImage, mounted])
-
-  useEffect(() => {
-    if (mounted) {
-      localStorage.setItem('logoGenerationState', JSON.stringify(generationState))
-    }
-  }, [generationState, mounted])
-
-  const resumeImageGeneration = async (prompt: string) => {
-    const currentTime = Date.now()
-    const timeSinceLastAttempt = currentTime - generationState.lastAttempt
-
-    if (timeSinceLastAttempt < 10000) {
-      await new Promise(resolve => setTimeout(resolve, 10000 - timeSinceLastAttempt))
-    }
-
-    generateImage(prompt)
-    clearStoredData()
-  }
-    
-  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-    const { name, value } = e.target
-    setFormData(prev => {
-      const newData = { ...prev, [name]: value }
-      localStorage.setItem('logoFormData', JSON.stringify(newData))
-      return newData
-    })
-  }
-
-  const handleColorSchemeSelect = (schemeName: string) => {
-    const selectedScheme = colorSchemes.find(scheme => scheme.name === schemeName);
-    setFormData(prev => {
-      const newData = { ...prev, colorScheme: schemeName, customColors: selectedScheme ? selectedScheme.colors : prev.customColors };
-      localStorage.setItem('logoFormData', JSON.stringify(newData));
-      return newData;
-    });
-  };
-
-  const handleCustomColorChange = (index: number, color: string) => {
-    setFormData(prev => {
-      const newColors = [...prev.customColors];
-      newColors[index] = color;
-      const newData = { ...prev, customColors: newColors, colorScheme: 'custom' };
-      localStorage.setItem('logoFormData', JSON.stringify(newData));
-      return newData;
-    });
-  };
-
-  const handleNext = async () => {
-    if (step < 5) {
-      setStep(step + 1)
-    } else {
-      await startLogoGeneration()
-    }
-  }
-
-  const handleBack = () => {
-    if (step > 1) setStep(step - 1)
-  }
-
-  const isStepValid = () => {
-    switch (step) {
-      case 1: return formData.title.trim() !== ''
-      case 2: return formData.description.trim() !== ''
-      case 3: return formData.colorScheme !== ''
-      case 4: return formData.logoStyle !== ''
-      default: return true
-    }
-  }
-
-  const startLogoGeneration = async () => {
-    setStep(6) 
-    setSteps(prev => ({ ...prev, collecting: 'loading' }))
-
-    try {
-      setSteps(prev => ({ ...prev, collecting: 'completed', processing: 'loading' }))
-
-      const prompt = generatePrompt(formData)
-      const response = await getImagePrompt(prompt)
-
-      setSteps(prev => ({ ...prev, processing: 'completed', generating: 'loading' }))
-
-      setGenerationState(prev => ({
-        ...prev,
-        prompt: response.prompt,
-        isGenerating: true,
-        lastAttempt: Date.now()
-      }))
-
-      await generateImage(response.prompt)
-
-    } catch (error) {
-      console.error('Error in logo generation process:', error)
-      setError('An error occurred while processing your request.')
-      setSteps({
-        collecting: 'error',
-        processing: 'error',
-        generating: 'error',
-        saving: 'error'
-      })
-    }
-  }
-
-  const generateImage = async (prompt: string) => {
-    try {
-      const response = await axios.post(
-        "https://api-inference.huggingface.co/models/strangerzonehf/Flux-Midjourney-Mix2-LoRA",
-        { inputs: prompt },
-        {
-          headers: {
-            Authorization: `Bearer ${process.env.NEXT_PUBLIC_HUGGING_FACE}`,
-            "Content-Type": "application/json",
-          },
-          responseType: 'arraybuffer',
-          timeout: 500000 
-        }
-      )
-
-      const base64Image = Buffer.from(response.data, 'binary').toString('base64')
-      const base64ImageWithMime = `data:image/png;base64,${base64Image}`
-      setSteps(prev => ({ ...prev, generating: 'completed', saving: 'loading' }))
-
-      await handleSaveLogo(base64ImageWithMime)
-      setSteps(prev => ({ ...prev, saving: 'completed' }))
-      setGeneratedImage(base64ImageWithMime)
-
-    } catch (error) {
-      console.error('Error generating image:', error)
-      if (generationState.retryCount < 3) {
-        setGenerationState(prev => ({
-          ...prev,
-          retryCount: prev.retryCount + 1,
-          lastAttempt: Date.now()
-        }))
-        
-        setTimeout(() => {
-          generateImage(prompt)
-        }, 10000)
-        
-        toast.error('Image generation failed. Retrying...')
-      } else {
-        setError('Failed to generate the image after multiple attempts. Please try again.')
-        setSteps(prev => ({ ...prev, generating: 'error' }))
-        setGenerationState(prev => ({
-          ...prev,
-          isGenerating: false,
-          retryCount: 0
-        }))
-      }
-    }
-  }
-
-  const handleSaveLogo = async (imageData: string) => {
-    if (!formData || !userId) return
+    if (!currentFormData.title || !userId) return
 
     try {
       await saveLogo({
         userId,
-        name: formData.title || 'Untitled Logo',
-        description: formData.description || '',
+        name: currentFormData.title || 'Untitled Logo',
+        description: currentFormData.description || '',
         base64: imageData,
         styles: {
-          colorPalette: formData.customColors || [],
-          designIdea: formData.logoStyle || '',
-          theme: formData.logoStyle || '',
+          colorPalette: currentFormData.customColors || [],
+          designIdea: currentFormData.logoStyle || '',
+          theme: currentFormData.logoStyle || '',
         },
       })
 
       setSteps(prev => ({ ...prev, saving: 'completed' }))
       toast.success('Your logo has been generated and saved successfully')
-      clearStoredData()
     } catch (error) {
       if (axios.isAxiosError(error)) {
         console.error('Error saving logo:', error.response || error.message || error);
@@ -390,211 +107,380 @@ export default function CreateLogoPage() {
       setSteps(prev => ({ ...prev, saving: 'error' }))
       toast.error('Failed to save the logo. Please try again.')
     }
-  }
+  }, [formData, userId, saveLogo])
 
-  const handleDownload = () => {
+  const generateImage = useCallback(async (prompt: string) => {
+    try {
+      // Get provider from formData or default to huggingface
+      const currentFormData = formData || JSON.parse(localStorage.getItem('logoFormData') || '{}');
+      const provider: ImageProvider = currentFormData.provider || 'huggingface';
+
+      const response = await axios.post(
+        '/api/generate-image',
+        { prompt, provider },
+        {
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          timeout: 500000
+        }
+      )
+
+      const base64ImageWithMime = response.data.imageData
+      setSteps(prev => ({ ...prev, generating: 'completed', saving: 'loading' }))
+
+      await handleSaveLogo(base64ImageWithMime)
+      setSteps(prev => ({ ...prev, saving: 'completed' }))
+      setGeneratedImage(base64ImageWithMime)
+
+      // Calculate actual generation time
+      const startTime = generationStartTimeRef.current
+      if (startTime) {
+        const actualTime = Math.round((Date.now() - startTime) / 1000)
+        setEstimatedTime(`${actualTime}s`)
+      }
+
+      // Show success animation
+      setShowSuccessAnimation(true)
+      setTimeout(() => setShowSuccessAnimation(false), 3000)
+
+      setGenerationState(prev => ({
+        ...prev,
+        isGenerating: false,
+        retryCount: 0
+      }))
+
+    } catch (error) {
+      console.error('Error generating image:', error)
+      const errorMessage = axios.isAxiosError(error) 
+        ? (error.response?.data?.error || error.message || 'Failed to generate image')
+        : (error instanceof Error ? error.message : 'Failed to generate image')
+      
+      setGenerationState(prev => {
+        if (prev.retryCount < 3) {
+          setTimeout(() => {
+            generateImageRef.current?.(prompt)
+          }, 10000)
+          toast.error(`Image generation failed. Retrying... (${prev.retryCount + 1}/3)`)
+          return {
+            ...prev,
+            retryCount: prev.retryCount + 1,
+            lastAttempt: Date.now()
+          }
+        } else {
+          setError(`Failed to generate the image after multiple attempts: ${errorMessage}`)
+          setSteps(prevSteps => ({ ...prevSteps, generating: 'error' }))
+          return {
+            ...prev,
+            isGenerating: false,
+            retryCount: 0
+          }
+        }
+      })
+    }
+  }, [formData, handleSaveLogo])
+  
+  // Update ref when generateImage changes
+  useEffect(() => {
+    generateImageRef.current = generateImage
+  }, [generateImage])
+
+  const resumeImageGeneration = useCallback(async (prompt: string) => {
+    const currentTime = Date.now()
+    const lastAttempt = generationState.lastAttempt
+
+    if (lastAttempt && currentTime - lastAttempt < 10000) {
+      await new Promise(resolve => setTimeout(resolve, 10000 - (currentTime - lastAttempt)))
+    }
+
+    generateImageRef.current?.(prompt)
+  }, [generationState.lastAttempt])
+  
+  // Update ref when resumeImageGeneration changes
+  useEffect(() => {
+    resumeImageGenerationRef.current = resumeImageGeneration
+  }, [resumeImageGeneration])
+
+  const startLogoGeneration = useCallback(async (data: LogoFormData) => {
+    setSteps(prev => ({ ...prev, collecting: 'loading' }))
+    generationStartTimeRef.current = Date.now()
+
+    try {
+      // Simulate collecting info delay for better UX
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      setSteps(prev => ({ ...prev, collecting: 'completed', processing: 'loading' }))
+
+      const prompt = generatePrompt(data)
+      const response = await getImagePrompt(prompt)
+
+      if (!response.prompt || response.error) {
+        throw new Error(response.error || 'Failed to generate prompt')
+      }
+
+      setSteps(prev => ({ ...prev, processing: 'completed', generating: 'loading' }))
+
+      // Set estimated time based on provider
+      const provider = data.provider || 'huggingface'
+      const estimatedSeconds = provider === 'openai' ? 15 : 30
+      setEstimatedTime(`~${estimatedSeconds}s`)
+
+      setGenerationState(prev => ({
+        ...prev,
+        prompt: response.prompt,
+        isGenerating: true,
+        lastAttempt: Date.now()
+      }))
+
+      await generateImageRef.current?.(response.prompt)
+
+    } catch (error) {
+      console.error('Error in logo generation process:', error)
+      setError(error instanceof Error ? error.message : 'An error occurred while processing your request.')
+      setSteps({
+        collecting: 'error',
+        processing: 'error',
+        generating: 'error',
+        saving: 'error'
+      })
+    }
+  }, [])
+  
+  // Update ref when startLogoGeneration changes
+  useEffect(() => {
+    startLogoGenerationRef.current = startLogoGeneration
+  }, [startLogoGeneration])
+
+  useEffect(() => {
+    setMounted(true)
+
+    const storedData = localStorage.getItem('logoFormData')
+    const storedStep = localStorage.getItem('logoGenerationStep')
+    const autoStart = localStorage.getItem('autoStartGeneration')
+
+    // If no data or not at step 6, redirect to wizard
+    if (!storedData || storedStep !== '6') {
+      router.push('/create-logo')
+      return
+    }
+
+    const parsedData = JSON.parse(storedData)
+    setFormData(parsedData)
+
+    const storedSteps = localStorage.getItem('logoGenerationSteps')
+    const storedImage = localStorage.getItem('generatedLogoImage')
+    const storedGenerationState = localStorage.getItem('logoGenerationState')
+
+    if (storedSteps) setSteps(JSON.parse(storedSteps))
+    if (storedImage) setGeneratedImage(storedImage)
+    if (storedGenerationState) {
+      const parsedState = JSON.parse(storedGenerationState)
+      setGenerationState(parsedState)
+      if (parsedState.isGenerating && parsedState.prompt) {
+        // Use ref to avoid dependency issues
+        setTimeout(() => {
+          resumeImageGenerationRef.current?.(parsedState.prompt)
+        }, 100)
+      }
+    }
+
+    // Auto-start generation if flag is set
+    if (autoStart === 'true') {
+      localStorage.removeItem('autoStartGeneration')
+      // Use ref to avoid dependency issues
+      setTimeout(() => {
+        startLogoGenerationRef.current?.(parsedData)
+      }, 100)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [router])
+
+  useEffect(() => {
+    if (mounted) {
+      localStorage.setItem('logoGenerationSteps', JSON.stringify(steps))
+      if (generatedImage) {
+        localStorage.setItem('generatedLogoImage', generatedImage)
+      }
+    }
+  }, [steps, generatedImage, mounted])
+
+  useEffect(() => {
+    if (mounted) {
+      localStorage.setItem('logoGenerationState', JSON.stringify(generationState))
+    }
+  }, [generationState, mounted])
+
+
+  const handleDownload = (format: 'png' | 'jpg' = 'png') => {
     if (!generatedImage) return
-    const link = document.createElement('a')
-    link.href = generatedImage
-    link.download = 'generated-logo.png'
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
+    
+    const canvas = document.createElement('canvas')
+    const img = new Image()
+    img.onload = () => {
+      canvas.width = img.width
+      canvas.height = img.height
+      const ctx = canvas.getContext('2d')
+      if (ctx) {
+        ctx.drawImage(img, 0, 0)
+        const mimeType = format === 'jpg' ? 'image/jpeg' : 'image/png'
+        const quality = format === 'jpg' ? 0.95 : undefined
+        canvas.toBlob((blob) => {
+          if (blob) {
+            const url = URL.createObjectURL(blob)
+            const link = document.createElement('a')
+            link.href = url
+            link.download = `generated-logo.${format}`
+            document.body.appendChild(link)
+            link.click()
+            document.body.removeChild(link)
+            URL.revokeObjectURL(url)
+            toast.success(`Logo downloaded as ${format.toUpperCase()}`)
+          }
+        }, mimeType, quality)
+      }
+    }
+    img.src = generatedImage
   }
 
-  if (!mounted || !isLoaded || isLoading) {
+  const handleCopyPrompt = () => {
+    if (generationState.prompt) {
+      navigator.clipboard.writeText(generationState.prompt)
+      toast.success('Prompt copied to clipboard!')
+    }
+  }
+
+  const handleStartOver = () => {
+    localStorage.removeItem('logoFormData')
+    localStorage.removeItem('logoGenerationStep')
+    localStorage.removeItem('logoGenerationSteps')
+    localStorage.removeItem('generatedLogoImage')
+    localStorage.removeItem('logoGenerationState')
+    router.push('/create-logo')
+  }
+
+  if (!mounted || !isLoaded) {
     return (
-      <div className="min-h-screen py-8 px-4 sm:px-6 lg:px-8">
-        <div className="max-w-3xl mx-auto">
-          <Card>
-            <CardContent className="p-6">
-              <div className="h-40 flex items-center justify-center">
-                <p className="text-gray-500">Loading...</p>
-              </div>
-            </CardContent>
-          </Card>
+      <div className="min-h-screen flex items-center justify-center bg-gray-50">
+        <div className="animate-pulse flex flex-col items-center gap-4">
+          <div className="w-12 h-12 bg-gray-200 rounded-full"></div>
+          <div className="h-4 w-32 bg-gray-200 rounded"></div>
         </div>
       </div>
     )
   }
 
   return (
-    <div className="min-h-screen py-8 px-4 sm:px-6 lg:px-8">
+    <div className="min-h-screen pt-24 pb-12 px-4 sm:px-6 lg:px-8 bg-gray-50/50">
       <div className="max-w-3xl mx-auto">
-        <Card>
-          <CardContent className="p-4 sm:p-6">
-            {step <= 5 && (
-              <>
-                {step === 1 && (
-                  <div>
-                    <h2 className="text-xl sm:text-2xl font-bold mb-4">Logo Title</h2>
-                    <p className="text-sm sm:text-base text-gray-600 mb-4">Add Your Business, App, or Website Name for a Custom Logo</p>
-                    <Input
-                      name="title"
-                      value={formData.title}
-                      onChange={handleInputChange}
-                      placeholder="Enter your logo title"
-                      className="w-full mb-4"
-                    />
-                  </div>
+        <Card className="border-none shadow-2xl bg-white/80 backdrop-blur-sm overflow-hidden">
+          <CardContent className="p-8 sm:p-12">
+            <div className="text-center mb-12">
+              <h1 className="text-3xl font-bold text-gray-900 mb-4">Generating Your Logo</h1>
+              <div className="flex items-center justify-center gap-2 text-gray-500">
+                <p>Please wait while our AI works its magic...</p>
+                {estimatedTime && steps.generating === 'loading' && (
+                  <span className="flex items-center gap-1 text-blue-600 font-medium">
+                    <Clock className="w-4 h-4" />
+                    {estimatedTime}
+                  </span>
                 )}
+              </div>
+            </div>
 
-                {step === 2 && (
-                  <div>
-                    <h2 className="text-xl sm:text-2xl font-bold mb-4">Describe Your Logo Vision</h2>
-                    <p className="text-sm sm:text-base text-gray-600 mb-4">Share your ideas, themes, or inspirations to create a logo that perfectly represents your brand or project</p>
-                    <Textarea
-                      name="description"
-                      value={formData.description}
-                      onChange={handleInputChange}
-                      placeholder="Describe your logo vision"
-                      className="w-full mb-4"
-                      rows={4}
-                    />
-                  </div>
-                )}
+            <div className="space-y-6 max-w-lg mx-auto">
+              <ProcessStep title="Collecting Information" status={steps.collecting} />
+              <ProcessStep title="Processing Request" status={steps.processing} />
+              <ProcessStep title="Generating Image" status={steps.generating} />
+              <ProcessStep title="Saving Result" status={steps.saving} />
+            </div>
 
-                {step === 3 && (
-                  <div>
-                    <h2 className="text-xl sm:text-2xl font-bold mb-4">Choose Color Scheme</h2>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
-                      {colorSchemes.map((scheme) => (
-                        <ColorSchemeCard
-                          key={scheme.name}
-                          scheme={scheme}
-                          selected={formData.colorScheme === scheme.name}
-                          onClick={() => handleColorSchemeSelect(scheme.name)}
-                        />
-                      ))}
+            {generatedImage && (
+              <div className={`mt-12 space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-700 ${showSuccessAnimation ? 'animate-bounce' : ''}`}>
+                {showSuccessAnimation && (
+                  <motion.div
+                    initial={{ scale: 0 }}
+                    animate={{ scale: 1 }}
+                    exit={{ scale: 0 }}
+                    className="flex justify-center mb-4"
+                  >
+                    <div className="bg-green-100 text-green-800 px-6 py-3 rounded-full flex items-center gap-2">
+                      <Check className="w-5 h-5" />
+                      <span className="font-semibold">Logo Generated Successfully!</span>
                     </div>
-                    <CustomColorPicker
-                      colors={formData.customColors}
-                      onChange={handleCustomColorChange}
+                  </motion.div>
+                )}
+                
+                <div className="flex justify-center">
+                  <div className="relative group">
+                    <div className="absolute -inset-1 bg-gradient-to-r from-blue-600 to-purple-600 rounded-xl blur opacity-25 group-hover:opacity-50 transition duration-1000 group-hover:duration-200"></div>
+                    <img
+                      src={generatedImage}
+                      alt="Generated Logo"
+                      className="relative w-full max-w-[400px] h-auto object-contain rounded-lg shadow-2xl bg-white"
                     />
                   </div>
-                )}
-
-                {step === 4 && (
-                  <div>
-                    <h2 className="text-xl sm:text-2xl font-bold mb-4">Choose Your Logo Style</h2>
-                    <p className="text-sm sm:text-base text-gray-600 mb-4">Select the type of logo design that best represents your brand&apos;s unique identity.</p>
-                    <RadioGroup
-                      value={formData.logoStyle}
-                      onValueChange={(value) => setFormData(prev => {
-                        const newData = { ...prev, logoStyle: value };
-                        localStorage.setItem('logoFormData', JSON.stringify(newData));
-                        return newData;
-                      })}
-                      className="space-y-2"
-                    >
-                      {logoStyles.map((style) => (
-                        <div key={style} className="flex items-center space-x-2">
-                          <RadioGroupItem value={style} id={style} />
-                          <Label htmlFor={style}>{style}</Label>
-                        </div>
-                      ))}
-                    </RadioGroup>
-                  </div>
-                )}
-
-                {step === 5 && (
-                  <div>
-                    <h2 className="text-xl sm:text-2xl font-bold mb-4">Select Your AI Model Plan</h2>
-                    <p className="text-sm sm:text-base text-gray-600 mb-4">Generate Unlimited Fast Logo with your favorite model</p>
-                    <Card className="bg-gray-50 p-4">
-                      <h3 className="text-lg sm:text-xl font-semibold mb-2">Free</h3>
-                      <ul className="list-disc list-inside space-y-2 text-sm sm:text-base text-gray-700">
-                        <li>Generate unlimited logos for free</li>
-                        <li>Longer wait times</li>
-                        <li>Wait time: 30 seconds to 3 minutes</li>
-                        <li>Limited Design Options and Quality</li>
-                        <li>Slow (Not Recommended)</li>
-                      </ul>
-                    </Card>
-                  </div>
-                )}
-
-                <div className="flex justify-between mt-6">
-                  {step === 1 ? (
-                    <Button onClick={() => router.push('/')} variant="outline">
-                      Cancel
-                    </Button>
-                  ) : (
-                    <Button onClick={handleBack} variant="outline">
-                      Back
-                    </Button>
-                  )}
-
-                  {step === 5 ? (
-                    userId ? (
-                      <Button
-                        onClick={handleNext}
-                        disabled={!isStepValid()}
-                        className="ml-auto"
-                      >
-                        Generate Logo
-                      </Button>
-                    ) : (
-                      <SignInButton mode="modal">
-                        <Button className="ml-auto">
-                          Generate Logo
-                        </Button>
-                      </SignInButton>
-                    )
-                  ) : (
-                    <Button
-                      onClick={handleNext}
-                      disabled={!isStepValid()}
-                      className="ml-auto"
-                    >
-                      Next
-                    </Button>
-                  )}
                 </div>
-              </>
+
+                {generationState.prompt && (
+                  <div className="bg-gray-50 rounded-lg p-4 border border-gray-200">
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-sm font-medium text-gray-700">Generated Prompt:</span>
+                      <Button
+                        onClick={handleCopyPrompt}
+                        variant="ghost"
+                        size="sm"
+                        className="h-8 px-2"
+                      >
+                        <Copy className="w-4 h-4 mr-1" />
+                        Copy
+                      </Button>
+                    </div>
+                    <p className="text-sm text-gray-600 break-words">{generationState.prompt}</p>
+                  </div>
+                )}
+
+                <div className="flex flex-col gap-4">
+                  <div className="flex flex-col sm:flex-row justify-center gap-3">
+                    <MovingButton
+                      borderRadius="0.5rem"
+                      className="bg-gray-900 text-white border-neutral-200 dark:border-slate-800"
+                      onClick={() => handleDownload('png')}
+                    >
+                      <Download className="w-4 h-4 mr-2" />
+                      Download PNG
+                    </MovingButton>
+                    <Button
+                      onClick={() => handleDownload('jpg')}
+                      variant="outline"
+                      className="h-12 px-6 rounded-lg border-2 hover:bg-gray-50 text-gray-700 font-medium"
+                    >
+                      <FileImage className="w-4 h-4 mr-2" />
+                      Download JPG
+                    </Button>
+                  </div>
+                  
+                  <div className="flex justify-center">
+                    <Button
+                      onClick={handleStartOver}
+                      variant="outline"
+                      className="h-12 px-8 rounded-lg border-2 hover:bg-gray-50 text-gray-700 font-medium"
+                    >
+                      <Plus className="w-4 h-4 mr-2" /> Create New Logo
+                    </Button>
+                  </div>
+                </div>
+              </div>
             )}
 
-            {step === 6 && (
-              <div className="space-y-6">
-                <ProcessStep title="Collecting Information" status={steps.collecting} />
-                <ProcessStep title="Processing Request" status={steps.processing} />
-                <ProcessStep title="Generating Image" status={steps.generating} />
-                <ProcessStep title="Saving Result" status={steps.saving} />
-
-                {generatedImage && (
-                  <div className="mt-6 space-y-4">
-                    <div className="flex justify-center">
-                      <img
-                        src={generatedImage}
-                        alt="Generated Logo"
-                        className="w-full max-w-[400px] h-auto object-contain rounded-lg shadow-lg"
-                      />
-                    </div>
-                    <div className="flex flex-col sm:flex-row justify-center gap-4">
-                      <Button
-                        onClick={handleDownload}
-                        className="flex items-center justify-center space-x-2 w-full sm:w-auto"
-                      >
-                        <Download className="h-4 w-4" />
-                        <span>Download Logo</span>
-                      </Button>
-                      <Button
-                        onClick={handleStartOver}
-                        className="flex items-center justify-center space-x-2 w-full sm:w-auto"
-                        variant="outline"
-                      >
-                        <Plus className="h-4 w-4" />
-                        <span>Create New Logo</span>
-                      </Button>
-                    </div>
-                  </div>
-                )}
-
-                {error && (
-                  <div className="text-center text-red-600 bg-red-100 p-4 rounded-md">
-                    <p>{error}</p>
-                  </div>
-                )}
+            {error && (
+              <div className="mt-8 text-center p-4 bg-red-50 rounded-xl border border-red-100">
+                <p className="text-red-600 font-medium">{error}</p>
+                <Button
+                  onClick={() => window.location.reload()}
+                  variant="link"
+                  className="text-red-700 mt-2"
+                >
+                  Try Again
+                </Button>
               </div>
             )}
           </CardContent>
@@ -603,4 +489,3 @@ export default function CreateLogoPage() {
     </div>
   )
 }
-
