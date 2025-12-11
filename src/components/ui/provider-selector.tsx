@@ -13,7 +13,18 @@ interface ProviderSelectorProps {
   onProviderChange: (provider: ImageProvider) => void
 }
 
-const providers = [
+type ProviderItem = {
+  id: ImageProvider
+  name: string
+  description: string
+  icon: typeof Sparkles
+  color: string
+  bgColor: string
+  borderColor: string
+  disabled?: boolean
+}
+
+const providers: ProviderItem[] = [
   {
     id: 'openai' as ImageProvider,
     name: 'ChatGPT (DALL-E 3)',
@@ -55,7 +66,7 @@ export function ProviderSelector({ selectedProvider, onProviderChange }: Provide
           {providers.map((provider) => {
             const Icon = provider.icon
             const isSelected = selectedProvider === provider.id
-            const isDisabled = provider.disabled
+            const isDisabled = !!provider.disabled
 
             return (
               <div key={provider.id}>
